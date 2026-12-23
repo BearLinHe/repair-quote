@@ -21,6 +21,7 @@ export async function GET(req: NextRequest) {
     prisma.invoiceRecord.aggregate({
       where,
       _sum: {
+        repair_revenue_cents: true,
         parts_revenue_cents: true,
         labor_revenue_cents: true,
         cleaning_fee_cents: true,
@@ -36,6 +37,7 @@ export async function GET(req: NextRequest) {
   ]);
 
   const netRevenue = (invoice._sum.parts_revenue_cents ?? 0)
+    + (invoice._sum.repair_revenue_cents ?? 0)
     + (invoice._sum.labor_revenue_cents ?? 0)
     + (invoice._sum.cleaning_fee_cents ?? 0);
 
@@ -43,6 +45,7 @@ export async function GET(req: NextRequest) {
     start,
     end,
     net_revenue_cents: netRevenue,
+    repair_revenue_cents: invoice._sum.repair_revenue_cents ?? 0,
     parts_revenue_cents: invoice._sum.parts_revenue_cents ?? 0,
     labor_revenue_cents: invoice._sum.labor_revenue_cents ?? 0,
     misc_revenue_cents: invoice._sum.cleaning_fee_cents ?? 0,

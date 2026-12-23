@@ -4,6 +4,7 @@ import { financeDateValue } from "./finance-dates";
 
 type SnapshotLine = {
   name?: unknown;
+  price_cents?: unknown;
   qty?: unknown;
   hours?: unknown;
   line_total_cents?: unknown;
@@ -14,6 +15,7 @@ type InvoiceSnapshot = {
   payment_method?: unknown;
   plate?: unknown;
   unit_number?: unknown;
+  repair_items?: unknown;
   parts?: unknown;
   labor?: unknown;
 };
@@ -57,6 +59,11 @@ function paymentStatus(value: string) {
 
 function invoiceDetails(invoice: InvoiceExportRecord, snapshot: InvoiceSnapshot) {
   const lines: string[] = [];
+  for (const item of snapshotLines(snapshot.repair_items)) {
+    const name = asText(item.name);
+    const price = asNumber(item.price_cents);
+    if (name && price != null && price > 0) lines.push(`维修项目 · ${name}: ${money(price)}`);
+  }
   for (const part of snapshotLines(snapshot.parts)) {
     const name = asText(part.name);
     const total = asNumber(part.line_total_cents);

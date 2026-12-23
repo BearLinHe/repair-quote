@@ -19,7 +19,7 @@ test("creates additional pages for long invoices", async () => {
     driver_name: "Test Driver",
     driver_phone: null,
     status: "IN_PROGRESS",
-    repairItems: Array.from({ length: 25 }, (_, index) => `Repair item ${index + 1}`),
+    repairItems: Array.from({ length: 25 }, (_, index) => ({ name: `Repair item ${index + 1}`, price_cents: 0 })),
     parts: Array.from({ length: 80 }, (_, index) => ({
       name: `Part ${index + 1}`,
       qty: 1,
@@ -58,13 +58,13 @@ test("subsets the Chinese font instead of embedding the full font file", async (
     driver_name: null,
     driver_phone: null,
     status: "In Progress",
-    repairItems: ["更换前大灯 / Replace front headlamp"],
+    repairItems: [{ name: "更换前大灯 / Replace front headlamp", price_cents: 12550 }],
     parts: [],
     labor: [],
     labor_subtotal_cents: 0,
     cleaning_fee_cents: 0,
     tax_cents: 0,
-    grand_total_cents: 0,
+    grand_total_cents: 12550,
     customFontBytes,
   });
 

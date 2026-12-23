@@ -1,4 +1,5 @@
 import { Prisma } from "@prisma/client";
+import { repairSubtotal } from "./recalc";
 
 export async function syncCompletedInvoice(caseId: string, db: Prisma.TransactionClient) {
   const repairCase = await db.case.findUnique({
@@ -12,6 +13,7 @@ export async function syncCompletedInvoice(caseId: string, db: Prisma.Transactio
   if (!repairCase || repairCase.status !== "COMPLETED") return;
 
   const partsCost = repairCase.parts.reduce((sum, part) => sum + part.cost_total_cents, 0);
+  const repairRevenue = repairSubtotal(repairCase.repair_items);
   const snapshot = JSON.parse(JSON.stringify({
     invoice_number: repairCase.invoice_number,
     plate: repairCase.plate,
@@ -26,6 +28,7 @@ export async function syncCompletedInvoice(caseId: string, db: Prisma.Transactio
     parts: repairCase.parts,
     labor: repairCase.labor.map((labor) => ({ ...labor, hours: Number(labor.hours) })),
     totals: {
+      repair_subtotal_cents: repairRevenue,
       parts_subtotal_cents: repairCase.parts_subtotal_cents,
       labor_subtotal_cents: repairCase.labor_subtotal_cents,
       cleaning_fee_cents: repairCase.cleaning_fee_cents,
@@ -41,6 +44,7 @@ export async function syncCompletedInvoice(caseId: string, db: Prisma.Transactio
       clerk_user_id: repairCase.clerk_user_id,
       case_id: caseId,
       invoice_number: repairCase.invoice_number,
+      repair_revenue_cents: repairRevenue,
       parts_revenue_cents: repairCase.parts_subtotal_cents,
       labor_revenue_cents: repairCase.labor_subtotal_cents,
       cleaning_fee_cents: repairCase.cleaning_fee_cents,
@@ -50,6 +54,7 @@ export async function syncCompletedInvoice(caseId: string, db: Prisma.Transactio
       snapshot,
     },
     update: {
+      repair_revenue_cents: repairRevenue,
       parts_revenue_cents: repairCase.parts_subtotal_cents,
       labor_revenue_cents: repairCase.labor_subtotal_cents,
       cleaning_fee_cents: repairCase.cleaning_fee_cents,

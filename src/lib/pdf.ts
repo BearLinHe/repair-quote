@@ -1,6 +1,7 @@
 import { PDFDocument, StandardFonts, rgb, type PDFFont, type RGB } from "pdf-lib";
 import fontkit from "@pdf-lib/fontkit";
 import subsetFont from "subset-font";
+import { repairSubtotal } from "./recalc";
 
 /** 无中文字体时：Helvetica 仅支持 ASCII，非 ASCII 显示为 ?，不翻译 */
 function toPdfSafe(str: string): string {
@@ -69,7 +70,7 @@ export type CasePdfInput = {
   driver_name: string | null;
   driver_phone: string | null;
   status: string;
-  repairItems: string[];
+  repairItems: Array<{ name: string; price_cents: number }>;
   parts: Array<{
     name: string;
     qty: number;
@@ -117,7 +118,7 @@ export async function generateCasePdf(input: CasePdfInput): Promise<GenerateCase
         input.driver_name,
         input.driver_phone,
         input.status,
-        ...input.repairItems,
+        ...input.repairItems.map((item) => item.name),
         ...input.parts.map((part) => part.name),
         ...input.labor.map((labor) => labor.name),
         "•",
@@ -383,10 +384,19 @@ export async function generateCasePdf(input: CasePdfInput): Promise<GenerateCase
   y -= lineHeight;
   y -= 12;
 
+  const repairTotal = repairSubtotal(input.repairItems);
   if (input.repairItems.length) {
+    ensureSpace(lineHeight + smallLine);
     draw("Repair Items:", { bold: true, size: 13, color: colors.brandDark });
-    input.repairItems.forEach((name) => {
-      drawWrapped("• " + textForPdf(name), { x: left + 8, size: 11, maxWidth: 455 });
+    input.repairItems.forEach(({ name, price_cents }) => {
+      const lines = wrapText("• " + textForPdf(name), price_cents > 0 ? 335 : 455, (text) => measureText(text, 11));
+      ensureSpace(lines.length * smallLine);
+      if (price_cents > 0) drawText(formatCents(price_cents), { x: left + 360, y, size: 11 });
+      for (const line of lines) {
+        ensureSpace(smallLine);
+        drawText(line, { x: left + 8, y, size: 11 });
+        y -= smallLine;
+      }
     });
     y -= 10;
   }
@@ -454,7 +464,16 @@ export async function generateCasePdf(input: CasePdfInput): Promise<GenerateCase
   }
 
   // Keep totals together and reserve the bottom of the final page for signatures.
-  if (y < 210) addContinuationPage();
+  const extraTotals: string[] = [];
+  if (repairTotal > 0) {
+    extraTotals.push(`Repair Items Subtotal: ${formatCents(repairTotal)}`);
+    if (input.parts.length) {
+      const partsTotal = input.parts.reduce((sum, part) => sum + part.line_total_cents, 0);
+      extraTotals.push(`Parts Subtotal: ${formatCents(partsTotal)}`);
+    }
+  }
+  if (y < 210 + extraTotals.length * lineHeight) addContinuationPage();
+  for (const total of extraTotals) draw(total);
   draw(`Labor Subtotal: ${formatCents(input.labor_subtotal_cents)}`);
   if (input.apply_cleaning !== false) {
     draw(`Cleaning Fee: ${formatCents(input.cleaning_fee_cents)}`);

@@ -11,6 +11,7 @@ import { syncCompletedInvoice } from "@/lib/invoice-record";
 const draftSchema = z.object({
   active_tab: z.enum(["items", "parts", "labor", "summary"]).optional(),
   repair_item_name: z.string().max(500).optional(),
+  repair_item_price: z.string().max(50).optional(),
   selected_inventory_id: z.string().max(100).optional(),
   part_price: z.string().max(50).optional(),
   part_qty: z.string().max(50).optional(),

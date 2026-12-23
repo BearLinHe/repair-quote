@@ -18,6 +18,7 @@ test("exports one formatted Excel row per invoice", async () => {
       bill_to_company: "长途",
       payment_method: "Zelle",
       unit_number: "3177",
+      repair_items: [{ name: "装门", price_cents: 4815 }, { name: "免费检查", price_cents: 0 }, { name: "历史项目" }],
       parts: [{ name: "轮胎", qty: 2, line_total_cents: 52000 }],
       labor: [],
     },
@@ -34,6 +35,8 @@ test("exports one formatted Excel row per invoice", async () => {
   assert.equal(sheet.getCell("D2").value, "3177");
   assert.equal(sheet.getCell("E2").value, 633.49);
   assert.match(String(sheet.getCell("F2").value), /轮胎 × 2: \$520\.00/);
+  assert.match(String(sheet.getCell("F2").value), /维修项目 · 装门: \$48\.15/);
+  assert.doesNotMatch(String(sheet.getCell("F2").value), /免费检查|历史项目/);
   assert.equal(sheet.getCell("G2").value, "已付款");
   assert.match(String(sheet.getCell("H2").value), /付款方式：Zelle/);
   assert.equal(sheet.getCell("I2").value, "Zelle");

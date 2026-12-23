@@ -12,7 +12,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { formatCents } from "@/lib/utils";
+import { formatCents, parseAmountCents } from "@/lib/utils";
+import { repairSubtotal } from "@/lib/recalc";
 import type { CaseStatus } from "@prisma/client";
 import { canEditCaseDetails } from "@/lib/case-rules";
 import { apiErrorMessage } from "@/lib/api-error";
@@ -50,7 +51,7 @@ type CaseData = {
   grand_total_cents: number;
   draft_data: unknown;
   draft_updated_at: string | null;
-  repair_items: Array<{ id: string; name: string; sort_order: number }>;
+  repair_items: Array<{ id: string; name: string; price_cents: number; sort_order: number }>;
   parts: Array<{ id: string; name: string; unit_price_cents: number; qty: number; line_total_cents: number; inventory_item_id: string | null; cost_total_cents: number }>;
   labor: LaborRow[];
   status_logs: Array<{
@@ -68,6 +69,7 @@ type DraftTab = "items" | "parts" | "labor" | "summary";
 type CaseDraft = {
   active_tab?: DraftTab;
   repair_item_name?: string;
+  repair_item_price?: string;
   selected_inventory_id?: string;
   part_price?: string;
   part_qty?: string;
@@ -122,6 +124,22 @@ function formatStatusLogTime(isoString: string): string {
   });
 }
 
+function RepairPriceInput(props: React.ComponentProps<typeof Input>) {
+  return (
+    <div className="relative min-w-0">
+      <span aria-hidden className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm text-muted-foreground">$</span>
+      <Input
+        inputMode="decimal"
+        placeholder="0.00"
+        maxLength={20}
+        onFocus={(e) => e.currentTarget.select()}
+        className="pl-7 text-right tabular-nums aria-[invalid=true]:border-destructive"
+        {...props}
+      />
+    </div>
+  );
+}
+
 export function CaseDetail({ caseData }: { caseData: CaseData }) {
   const initialDraft = normalizeDraft(caseData.draft_data);
   const [caseState, setCaseState] = useState(caseData);
@@ -130,6 +148,9 @@ export function CaseDetail({ caseData }: { caseData: CaseData }) {
   const [inventoryLoading, setInventoryLoading] = useState(true);
   const [selectedInventoryId, setSelectedInventoryId] = useState(initialDraft.selected_inventory_id ?? "");
   const [newItemName, setNewItemName] = useState(initialDraft.repair_item_name ?? "");
+  const [newItemPrice, setNewItemPrice] = useState(initialDraft.repair_item_price ?? "0.00");
+  const newItemCents = parseAmountCents(newItemPrice);
+  const repairTotal = repairSubtotal(caseState.repair_items);
   const [newPartPrice, setNewPartPrice] = useState(initialDraft.part_price ?? "");
   const [newPartQty, setNewPartQty] = useState(initialDraft.part_qty ?? "1");
   const [newLaborName, setNewLaborName] = useState(initialDraft.labor_name ?? "");
@@ -165,8 +186,10 @@ export function CaseDetail({ caseData }: { caseData: CaseData }) {
     setActionError("");
     try {
       await action();
+      return true;
     } catch (error) {
       setActionError(error instanceof Error ? error.message : "操作失败，请稍后重试");
+      return false;
     } finally {
       setLoading(false);
     }
@@ -227,26 +250,26 @@ export function CaseDetail({ caseData }: { caseData: CaseData }) {
       .finally(() => setInventoryLoading(false));
   }, []);
 
-  const addRepairItem = async (name: string) => {
-    if (!name.trim()) return;
+  const addRepairItem = async () => {
+    if (!newItemName.trim() || newItemCents === null) return;
     await performAction(async () => {
       await requestJson(`/api/cases/${caseId}/repair-items`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: name.trim() }),
+        body: JSON.stringify({ name: newItemName.trim(), price_cents: newItemCents }),
       });
-      await refreshCase();
       setNewItemName("");
+      setNewItemPrice("0.00");
+      await refreshCase();
     });
   };
 
-  const updateRepairItem = async (itemId: string, name: string) => {
-    if (!name.trim()) return;
-    await performAction(async () => {
+  const updateRepairItem = async (itemId: string, changes: { name: string } | { price_cents: number }) => {
+    return performAction(async () => {
       await requestJson(`/api/cases/${caseId}/repair-items`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id: itemId, name: name.trim() }),
+        body: JSON.stringify({ id: itemId, ...changes }),
       });
       await refreshCase();
     });
@@ -404,6 +427,7 @@ export function CaseDetail({ caseData }: { caseData: CaseData }) {
   const draftPayload: CaseDraft = {
     active_tab: activeTab,
     repair_item_name: newItemName,
+    repair_item_price: newItemPrice,
     selected_inventory_id: selectedInventoryId,
     part_price: newPartPrice,
     part_qty: newPartQty,
@@ -451,6 +475,7 @@ export function CaseDetail({ caseData }: { caseData: CaseData }) {
     canEditDetails,
     caseId,
     newItemName,
+    newItemPrice,
     newLaborHours,
     newLaborName,
     newLaborRate,
@@ -575,7 +600,7 @@ export function CaseDetail({ caseData }: { caseData: CaseData }) {
             取消工单
           </Button>
         )}
-        <Button variant="outline" onClick={downloadPdf} className="min-h-[44px] sm:min-h-[40px] flex-1 sm:flex-none">
+        <Button variant="outline" onClick={downloadPdf} disabled={loading} className="min-h-[44px] sm:min-h-[40px] flex-1 sm:flex-none">
           生成 PDF
         </Button>
       </div>
@@ -630,19 +655,20 @@ export function CaseDetail({ caseData }: { caseData: CaseData }) {
             <div className="max-w-4xl rounded-xl border border-border/70 bg-card/50 p-4">
               <div className="mb-3">
                 <p className="font-semibold">添加维修项目</p>
-                <p className="mt-1 text-xs text-muted-foreground">填写本次需要完成的维修内容，例如更换轮胎、检查刹车。</p>
+                <p className="mt-1 text-xs text-muted-foreground">项目价格默认 $0.00，单独收费时填写。清洁费和税费按本单设置计算。</p>
               </div>
-              <div className="grid gap-3 sm:grid-cols-[minmax(260px,1fr)_220px_auto] sm:items-end">
-                <div className="grid gap-1">
-                  <label className="text-sm font-medium text-muted-foreground">项目名称</label>
+              <div className="grid grid-cols-2 items-end gap-3 lg:grid-cols-[minmax(0,1fr)_200px_148px_auto]">
+                <div className="col-span-2 grid min-w-0 gap-1 sm:col-span-1">
+                  <label htmlFor="repair-item-name" className="text-sm font-medium text-muted-foreground">项目名称</label>
                   <Input
+                    id="repair-item-name"
                     placeholder="输入维修项目"
                     value={newItemName}
                     onChange={(e) => setNewItemName(e.target.value)}
                     className="min-h-[44px] w-full sm:min-h-[40px]"
                   />
                 </div>
-                <div className="grid gap-1">
+                <div className="col-span-2 grid min-w-0 gap-1 sm:col-span-1">
                   <label className="text-sm font-medium text-muted-foreground">快速填充（可选）</label>
                   <Select onValueChange={setNewItemName} value="">
                     <SelectTrigger className="min-h-[44px] w-full sm:min-h-[40px]">
@@ -655,41 +681,87 @@ export function CaseDetail({ caseData }: { caseData: CaseData }) {
                     </SelectContent>
                   </Select>
                 </div>
+                <div className="grid min-w-0 gap-1">
+                  <label htmlFor="repair-item-price" className="text-sm font-medium text-muted-foreground">项目价格（USD）</label>
+                  <RepairPriceInput
+                    id="repair-item-price"
+                    value={newItemPrice}
+                    aria-invalid={newItemCents === null}
+                    onChange={(e) => setNewItemPrice(e.target.value)}
+                    onBlur={() => {
+                      if (newItemCents !== null) setNewItemPrice((newItemCents / 100).toFixed(2));
+                    }}
+                  />
+                </div>
                 <Button
-                  onClick={() => addRepairItem(newItemName)}
-                  disabled={loading || !newItemName.trim()}
-                  className="min-h-[44px] w-full whitespace-nowrap sm:min-h-[40px] sm:w-auto"
+                  onClick={addRepairItem}
+                  disabled={loading || !newItemName.trim() || newItemCents === null}
+                  className="min-h-[44px] w-full whitespace-nowrap"
                 >
-                  {loading ? "添加中…" : "添加项目"}
+                  添加项目
                 </Button>
               </div>
+              {newItemCents === null && <p role="alert" className="mt-2 text-sm text-destructive">请输入有效的非负价格，最多两位小数。</p>}
             </div>
           )}
           <div className="max-w-4xl space-y-2">
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-semibold">已添加项目</h3>
-              <span className="text-xs text-muted-foreground">共 {caseState.repair_items.length} 项</span>
+              <span className="text-xs text-muted-foreground">共 {caseState.repair_items.length} 项 · 小计 <strong className="text-sm tabular-nums text-foreground">{formatCents(repairTotal)}</strong></span>
             </div>
             {caseState.repair_items.length === 0 && (
               <div className="rounded-xl border border-dashed border-border px-4 py-8 text-center text-sm text-muted-foreground">暂未添加维修项目</div>
             )}
             <ul className="space-y-2">
             {caseState.repair_items.map((item, index) => (
-              <li key={item.id} className="grid grid-cols-[32px_minmax(0,1fr)_auto] items-center gap-3 rounded-xl border border-border/70 bg-card p-3">
+              <li key={item.id} className="grid grid-cols-[32px_minmax(0,1fr)_auto] items-center gap-3 rounded-xl border border-border/70 bg-card p-3 sm:grid-cols-[32px_minmax(0,1fr)_148px_auto]">
                 <span className="flex size-8 items-center justify-center rounded-lg bg-primary/10 text-sm font-semibold text-primary">{index + 1}</span>
                 {!canEditDetails ? (
-                  <span className="py-2">{item.name}</span>
+                  <>
+                    <span className="break-words py-2">{item.name}</span>
+                    <span className="text-right tabular-nums">{formatCents(item.price_cents)}</span>
+                  </>
                 ) : (
                   <>
                     <Input
+                      aria-label={`第 ${index + 1} 项名称`}
                       defaultValue={item.name}
-                      onBlur={(e) => {
-                        const v = e.target.value.trim();
-                        if (v !== item.name) updateRepairItem(item.id, v);
+                      onBlur={async (e) => {
+                        const input = e.currentTarget;
+                        const name = input.value.trim();
+                        input.value = name || item.name;
+                        if (name && name !== item.name) {
+                          const saved = await updateRepairItem(item.id, { name });
+                          if (!saved) input.value = item.name;
+                        }
                       }}
-                      className="min-h-[44px] min-w-0 sm:min-h-[40px]"
+                      className="col-span-2 min-w-0 sm:col-span-1"
                     />
-                    <Button variant="destructive" size="sm" onClick={() => deleteRepairItem(item.id)} className="min-h-[44px] sm:min-h-[36px]">
+                    <div className="col-start-2 sm:col-start-auto">
+                      <RepairPriceInput
+                        key={item.price_cents}
+                        aria-label={`${item.name} 项目价格（USD）`}
+                        defaultValue={(item.price_cents / 100).toFixed(2)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Escape") e.currentTarget.value = e.currentTarget.defaultValue;
+                          if (e.key === "Enter" || e.key === "Escape") e.currentTarget.blur();
+                        }}
+                        onBlur={async (e) => {
+                          const input = e.currentTarget;
+                          const cents = parseAmountCents(input.value);
+                          if (cents === null || !input.value.trim()) {
+                            input.value = input.defaultValue;
+                            setActionError("价格未保存。请输入非负金额，最多两位小数。取消收费请填 0。");
+                            return;
+                          }
+                          input.value = (cents / 100).toFixed(2);
+                          if (cents === item.price_cents) return;
+                          const saved = await updateRepairItem(item.id, { price_cents: cents });
+                          if (!saved) input.value = input.defaultValue;
+                        }}
+                      />
+                    </div>
+                    <Button variant="destructive" size="sm" disabled={loading} onClick={() => deleteRepairItem(item.id)} className="min-h-[44px] sm:min-h-[36px]">
                       删除
                     </Button>
                   </>
@@ -922,6 +994,7 @@ export function CaseDetail({ caseData }: { caseData: CaseData }) {
         <TabsContent value="summary" className="mt-4">
           <Card className="shadow-sm">
             <CardContent className="p-4 sm:pt-6 sm:p-6 space-y-2">
+              <p>维修项目小计：{formatCents(repairTotal)}</p>
               <p>配件小计：{formatCents(caseState.parts_subtotal_cents)}</p>
               <p>人工小计：{formatCents(caseState.labor_subtotal_cents)}</p>
               <div className="flex items-center justify-between gap-3">

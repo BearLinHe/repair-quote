@@ -103,7 +103,10 @@ export async function GET(
     driver_phone: bilingual(c.customer_phone),
     apply_cleaning: c.apply_cleaning,
     apply_tax: c.apply_tax,
-    repairItems: c.repair_items.map((i) => bilingualPdfText(i.name, translations)),
+    repairItems: c.repair_items.map((item) => ({
+      name: bilingualPdfText(item.name, translations),
+      price_cents: item.price_cents,
+    })),
     parts: c.parts.map((p) => ({
       name: bilingualPdfText(p.name, translations),
       qty: p.qty,

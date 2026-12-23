@@ -114,6 +114,7 @@ model CaseRepairItem {
   updated_at DateTime @updatedAt
   case_id    String
   name       String
+  price_cents Int     @default(0)
   sort_order Int      @default(0)
 
   case Case @relation(fields: [case_id], references: [id], onDelete: Cascade)
@@ -308,6 +309,7 @@ model InvoiceRecord {
   issued_at           DateTime             @default(now())
   parts_revenue_cents Int
   labor_revenue_cents Int
+  repair_revenue_cents Int                 @default(0)
   cleaning_fee_cents  Int
   tax_cents           Int
   grand_total_cents   Int

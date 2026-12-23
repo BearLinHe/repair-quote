@@ -16,6 +16,7 @@ import type { InvoicePartUsage } from "@/lib/invoice-parts";
 type Overview = {
   net_revenue_cents: number;
   parts_revenue_cents: number;
+  repair_revenue_cents: number;
   labor_revenue_cents: number;
   misc_revenue_cents: number;
   labor_hours: number;
@@ -32,6 +33,7 @@ type Invoice = {
   clerk_user_id: string;
   owner_name: string;
   parts_revenue_cents: number;
+  repair_revenue_cents: number;
   labor_revenue_cents: number;
   cleaning_fee_cents: number;
   tax_cents: number;
@@ -253,7 +255,8 @@ export default function FinancePage() {
           <div className="grid grid-cols-2 divide-x divide-y border-b md:grid-cols-4 md:divide-y-0">
             {summary.map(([label, value]) => <div key={label} className="p-4 sm:p-5"><p className="text-xs text-muted-foreground">{label}</p><p className="mt-1 text-xl font-bold tabular-nums sm:text-2xl">{value}</p></div>)}
           </div>
-          <div className="grid gap-x-8 gap-y-4 p-4 sm:grid-cols-2 sm:p-5 lg:grid-cols-4">
+          <div className={`grid gap-x-8 gap-y-4 p-4 sm:grid-cols-2 sm:p-5 ${overview.repair_revenue_cents > 0 ? "lg:grid-cols-5" : "lg:grid-cols-4"}`}>
+            {overview.repair_revenue_cents > 0 && <RevenueItem label="维修项目收入" value={formatCents(overview.repair_revenue_cents)} />}
             <RevenueItem label="零件收入" value={formatCents(overview.parts_revenue_cents)} />
             <RevenueItem label="人工收入" value={formatCents(overview.labor_revenue_cents)} />
             <RevenueItem label="杂费收入" value={formatCents(overview.misc_revenue_cents)} />
@@ -309,6 +312,7 @@ function RevenueItem({ label, value, icon = false }: { label: string; value: str
 
 function IncomeBreakdown({ invoice }: { invoice: Invoice }) {
   const entries = [
+    ...(invoice.repair_revenue_cents > 0 ? [["维修项目", invoice.repair_revenue_cents]] : []),
     ["零件", invoice.parts_revenue_cents],
     ["人工", invoice.labor_revenue_cents],
     ...(invoice.cleaning_fee_cents > 0 ? [["杂费", invoice.cleaning_fee_cents]] : []),

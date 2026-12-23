@@ -1,6 +1,9 @@
 import type { Prisma } from "@prisma/client";
 
+export class CaseTotalTooLarge extends Error {}
+
 export type TotalsInput = {
+  repair_subtotal_cents?: number;
   parts_subtotal_cents: number;
   labor_subtotal_cents: number;
   cleaning_rate_bps: number;
@@ -10,22 +13,24 @@ export type TotalsInput = {
   apply_tax: boolean;
 };
 
+export function repairSubtotal(items: readonly { price_cents: number }[]) {
+  return items.reduce((sum, item) => sum + item.price_cents, 0);
+}
+
 export function calculateTotals(input: TotalsInput) {
+  const base = input.parts_subtotal_cents + input.labor_subtotal_cents + (input.repair_subtotal_cents ?? 0);
   const cleaning_fee_cents = input.apply_cleaning
-    ? Math.min(
-        Math.round(
-          (input.parts_subtotal_cents + input.labor_subtotal_cents) *
-            (input.cleaning_rate_bps / 10000),
-        ),
-        input.cleaning_cap_cents,
-      )
+    ? Math.min(Math.round(base * (input.cleaning_rate_bps / 10000)), input.cleaning_cap_cents)
     : 0;
 
-  const subtotal = input.parts_subtotal_cents + input.labor_subtotal_cents + cleaning_fee_cents;
+  const subtotal = base + cleaning_fee_cents;
   const tax_cents = input.apply_tax
     ? Math.round(subtotal * (input.tax_rate_bps / 10000))
     : 0;
 
+  if (subtotal + tax_cents > 2147483647) {
+    throw new CaseTotalTooLarge("维修单总价超出上限，请检查金额");
+  }
   return {
     cleaning_fee_cents,
     tax_cents,
@@ -34,7 +39,7 @@ export function calculateTotals(input: TotalsInput) {
 }
 
 /**
- * Recalculate case totals from parts, labor, and settings; write back to cases.
+ * Recalculate case totals from repair items, parts, labor, and settings.
  * Call after any change to repair items/parts/labor (or when settings change).
  */
 export async function recalcTotals(
@@ -50,7 +55,11 @@ export async function recalcTotals(
     db.caseLabor.findMany({ where: { case_id: caseId } }),
     db.case.findUnique({
       where: { id: caseId },
-      select: { apply_tax: true, apply_cleaning: true },
+      select: {
+        apply_tax: true,
+        apply_cleaning: true,
+        repair_items: { select: { price_cents: true } },
+      },
     }),
   ]);
 
@@ -64,6 +73,7 @@ export async function recalcTotals(
   const apply_cleaning = c?.apply_cleaning ?? true;
   const apply_tax = c?.apply_tax ?? true;
   const { cleaning_fee_cents, tax_cents, grand_total_cents } = calculateTotals({
+    repair_subtotal_cents: repairSubtotal(c?.repair_items ?? []),
     parts_subtotal_cents,
     labor_subtotal_cents,
     cleaning_rate_bps,

@@ -1,3 +1,7 @@
+import { parseAmountCents as parsePaymentCents } from "./utils";
+
+export { parsePaymentCents };
+
 export type AllocationInvoice = {
   id: string;
   invoice_number: string;
@@ -9,15 +13,6 @@ export type AllocationInvoice = {
 };
 
 export type PaymentAccount = { id: string; name: string; login: string };
-
-export function parsePaymentCents(value: string): number | null {
-  const text = value.trim();
-  if (!text) return 0;
-  if (!/^\d+(\.\d{0,2})?$/.test(text)) return null;
-  const [dollars, decimals = ""] = text.split(".");
-  const cents = Number(dollars) * 100 + Number(decimals.padEnd(2, "0"));
-  return Number.isSafeInteger(cents) && cents <= 2147483647 ? cents : null;
-}
 
 export function localDateValue(date = new Date()) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
