@@ -1,4 +1,18 @@
 import type { Prisma } from "@prisma/client";
+import { importKey } from "./purchase-import";
+
+export class DuplicateSkuError extends Error {}
+
+// The legacy database key is (creator, sku). Serialize catalog additions across
+// all accounts, including imports, without rewriting old stock or references.
+export async function checkNewSkus(db: Prisma.TransactionClient, skus: string[]) {
+  if (!skus.length) return;
+  await db.$queryRaw`SELECT pg_advisory_xact_lock(hashtext('inventory:catalog'))::text`;
+  const requested = new Set(skus.map(importKey));
+  const catalog = await db.inventoryItem.findMany({ select: { sku: true } });
+  const existing = catalog.find((item) => requested.has(importKey(item.sku)));
+  if (existing) throw new DuplicateSkuError(`SKU ${existing.sku} 已存在，请选择已有零件`);
+}
 
 export function availableQuantity(onHand: number, reserved: number) {
   return onHand - reserved;
@@ -29,7 +43,7 @@ export async function reserveInventory(
   input: { itemId: string; qty: number; userId: string; casePartId: string; note?: string },
 ) {
   const item = await lockItem(db, input.itemId);
-  if (!item || item.clerk_user_id !== input.userId || !item.is_active) {
+  if (!item || !item.is_active) {
     throw new Error("INVENTORY_ITEM_NOT_FOUND");
   }
   if (availableQuantity(item.on_hand_qty, item.reserved_qty) < input.qty) {
@@ -61,7 +75,7 @@ export async function changeReservation(
 ) {
   if (input.delta === 0) return;
   const item = await lockItem(db, input.itemId);
-  if (!item || item.clerk_user_id !== input.userId) throw new Error("INVENTORY_ITEM_NOT_FOUND");
+  if (!item || (input.delta > 0 && !item.is_active)) throw new Error("INVENTORY_ITEM_NOT_FOUND");
   if (input.delta > 0 && availableQuantity(item.on_hand_qty, item.reserved_qty) < input.delta) {
     throw new Error("INSUFFICIENT_INVENTORY");
   }
@@ -89,7 +103,7 @@ export async function consumeReservation(
   input: { itemId: string; qty: number; userId: string; casePartId: string },
 ) {
   const item = await lockItem(db, input.itemId);
-  if (!item || item.clerk_user_id !== input.userId) throw new Error("INVENTORY_ITEM_NOT_FOUND");
+  if (!item) throw new Error("INVENTORY_ITEM_NOT_FOUND");
   if (item.on_hand_qty < input.qty || item.reserved_qty < input.qty) {
     throw new Error("INSUFFICIENT_INVENTORY");
   }
@@ -122,7 +136,7 @@ export async function changeCompletedConsumption(
 ) {
   if (input.delta === 0) return input.unitCostCents ?? 0;
   const item = await lockItem(db, input.itemId);
-  if (!item || item.clerk_user_id !== input.userId || !item.is_active) throw new Error("INVENTORY_ITEM_NOT_FOUND");
+  if (!item || (input.delta > 0 && !item.is_active)) throw new Error("INVENTORY_ITEM_NOT_FOUND");
   if (input.delta > 0 && availableQuantity(item.on_hand_qty, item.reserved_qty) < input.delta) {
     throw new Error("INSUFFICIENT_INVENTORY");
   }

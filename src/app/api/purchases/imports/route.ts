@@ -29,7 +29,7 @@ export async function POST(request: Request) {
   const parsed = z.object({ owner_id: z.string().max(200), file_name: z.string().trim().min(1).max(200), image_data_url: z.string() }).safeParse(await boundedJson(request).catch(() => null));
   if (!parsed.success) return apiError("INVALID_UPLOAD", "请上传有效图片（压缩后不超过 2.4 MB）", 400);
   const { owner_id: owner, file_name: name, image_data_url: image } = parsed.data;
-  if (!(await purchaseImportOwners(account)).some((candidate) => candidate.id === owner)) return apiError("INVALID_OWNER", "无权导入该账号的库存", 403);
+  if (!(await purchaseImportOwners(account)).some((candidate) => candidate.id === owner)) return apiError("INVALID_OWNER", "无权为该账号创建采购单", 403);
   let hash: string;
   try { hash = validatedImageHash(image); }
   catch (error) { return apiError("INVALID_IMAGE", error instanceof Error ? error.message : "无效图片", 400); }

@@ -70,7 +70,11 @@ export default function InventoryPage() {
     }
   };
 
-  useEffect(() => { load(); }, []);
+  useEffect(() => {
+    load();
+    window.addEventListener("focus", load);
+    return () => window.removeEventListener("focus", load);
+  }, []);
   useEffect(() => {
     if (!selected && !inboundOpen) return;
     const oldOverflow = document.body.style.overflow;
@@ -153,7 +157,7 @@ export default function InventoryPage() {
     try {
       await json(`/api/inventory/${selected.id}/adjustment`, {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ counted_qty: Number(counted), reason, unit_cost_cents: countCost === "" ? undefined : Math.round(Number(countCost) * 100) }),
+        body: JSON.stringify({ expected_on_hand_qty: selected.on_hand_qty, counted_qty: Number(counted), reason, unit_cost_cents: countCost === "" ? undefined : Math.round(Number(countCost) * 100) }),
       });
       const data = await json<{ item: RawItem; movements: Movement[] }>(`/api/inventory/${selected.id}/movements`);
       setSelected(normalizeItem(data.item));
@@ -195,7 +199,7 @@ export default function InventoryPage() {
   return (
     <div className="page-shell space-y-6">
       <div className="page-hero flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
-        <div><p className="section-eyebrow">维修部库存</p><h1 className="mt-2 text-3xl font-bold tracking-tight sm:text-4xl">库存管理</h1></div>
+        <div><p className="section-eyebrow">维修部 · 全部账号共用</p><h1 className="mt-2 text-3xl font-bold tracking-tight sm:text-4xl">库存管理</h1></div>
         <div className="relative z-10 flex flex-wrap gap-2">
           <Button variant="outline" onClick={() => { setInbound(emptyInbound); setError(""); setInboundOpen(true); }}><Boxes className="mr-2 size-4" />其他入库</Button>
           <Link href="/purchases" className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-primary px-5 text-sm font-semibold text-primary-foreground shadow-sm hover:bg-primary/90"><ShoppingCart className="size-4" />去采购入库</Link>

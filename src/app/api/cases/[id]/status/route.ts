@@ -42,7 +42,7 @@ export async function POST(
       await tx.$queryRaw`SELECT id FROM "Case" WHERE id = ${id} FOR UPDATE`;
       const fullCase = await tx.case.findUnique({
         where: { id },
-        include: { repair_items: true, parts: true, labor: true },
+        include: { parts: { orderBy: { inventory_item_id: "asc" } } },
       });
       if (!fullCase || fullCase.status !== c.status) throw new Error("STATUS_CHANGED");
 

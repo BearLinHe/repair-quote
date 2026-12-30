@@ -39,7 +39,7 @@ function SkuPicker({ line, items, saved, onChange }: { line: DraftLine; items: I
     too_long: "追加中文后超过 200 字，保留当前名称；请精简译名或到库存管理维护。",
   }[enriched.reason] : "所选零件已不可用，请重新选择。";
   return <div className="space-y-2 rounded-xl bg-primary/5 p-3">
-    <p className="text-xs font-semibold">对应库存 SKU <span className="font-normal text-muted-foreground">· 仅匹配当前所属账号</span></p>
+    <p className="text-xs font-semibold">对应库存 SKU <span className="font-normal text-muted-foreground">· 匹配全部账号的共享库存</span></p>
     <Input aria-label="搜索库存 SKU 或名称" placeholder="搜索 SKU 或零件名称" value={query} onChange={(e) => setQuery(e.target.value)} />
     <select aria-label="选择已有库存零件或新建 SKU" className={selectClass} value={line.inventory_item_id ?? ""} onChange={(e) => onChange({ inventory_item_id: e.target.value || null, match: undefined })}>
       <option value="">新建 SKU（保存草稿时创建）</option>
@@ -168,7 +168,7 @@ export default function PurchaseImportPage() {
     {!draft && <div className="grid gap-5 lg:grid-cols-[1fr_360px]">
       <section className="surface-panel space-y-4 p-5 sm:p-6">
         <h2 className="text-lg font-bold">上传供应商单据</h2>
-        <label className="block space-y-2 text-sm"><span>库存所属账号 *</span><select className={selectClass} value={owner} disabled={Boolean(busy)} onChange={(e) => { setOwner(e.target.value); setSource(null); }}><option value="">请选择入库账号</option>{options?.owners.map((candidate) => <option key={candidate.id} value={candidate.id}>{candidate.name}</option>)}</select></label>
+        <label className="block space-y-2 text-sm"><span>采购单所属账号 *</span><select className={selectClass} value={owner} disabled={Boolean(busy)} onChange={(e) => { setOwner(e.target.value); setSource(null); }}><option value="">请选择采购单所属账号</option>{options?.owners.map((candidate) => <option key={candidate.id} value={candidate.id}>{candidate.name}</option>)}</select></label>
         <PurchasePhotoUpload disabled={Boolean(busy) || !options?.canWrite} onFile={(file) => void choosePhoto(file)} onError={setError} />
         {image && <div className="space-y-2"><p className="break-all text-xs text-muted-foreground">{fileName}</p><img src={image} alt="待识别的供应商单据" className="mx-auto max-h-[420px] rounded-xl border object-contain" /></div>}
         <p className="text-xs leading-relaxed text-muted-foreground">点击开始识别会将单据图片发送至 OpenAI。AI 可能读错，不会自动入库。请核对实收数量；欠货、退货、外币及多页单据暂请手工处理。</p>

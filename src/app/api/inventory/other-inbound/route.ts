@@ -1,7 +1,8 @@
 import { NextRequest } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
-import { canAccessOwner, isWriteForbiddenScope, requireWriteAuth, unauthorizedResponse, writeForbiddenResponse } from "@/lib/auth";
+import { isWriteForbiddenScope, requireWriteAuth, unauthorizedResponse, writeForbiddenResponse } from "@/lib/auth";
+import { checkNewSkus, DuplicateSkuError } from "@/lib/inventory";
 import { apiError } from "@/lib/api-error";
 import { auditData, getAuditActor } from "@/lib/audit";
 import { inventoryImageSchema } from "@/lib/inventory-image";
@@ -47,6 +48,7 @@ export async function POST(req: NextRequest) {
     const item = await prisma.$transaction(async (tx) => {
       let inventoryItem;
       if (parsed.data.new_item) {
+        await checkNewSkus(tx, [parsed.data.new_item.sku]);
         inventoryItem = await tx.inventoryItem.create({
           data: {
             clerk_user_id: userId,
@@ -57,7 +59,7 @@ export async function POST(req: NextRequest) {
       } else {
         await tx.$queryRaw`SELECT id FROM "InventoryItem" WHERE id = ${parsed.data.inventory_item_id} FOR UPDATE`;
         inventoryItem = await tx.inventoryItem.findUnique({ where: { id: parsed.data.inventory_item_id } });
-        if (!inventoryItem || !inventoryItem.is_active || !canAccessOwner(userId, inventoryItem.clerk_user_id)) throw new Error("NOT_FOUND");
+        if (!inventoryItem || !inventoryItem.is_active) throw new Error("NOT_FOUND");
       }
 
       const nextQty = inventoryItem.on_hand_qty + parsed.data.qty;
@@ -70,7 +72,7 @@ export async function POST(req: NextRequest) {
       });
       await tx.stockMovement.create({
         data: {
-          clerk_user_id: inventoryItem.clerk_user_id,
+          clerk_user_id: userId,
           inventory_item_id: inventoryItem.id,
           type: "MANUAL_ADJUSTMENT",
           qty_change: parsed.data.qty,
@@ -85,6 +87,7 @@ export async function POST(req: NextRequest) {
     });
     return Response.json(item, { status: 201 });
   } catch (error) {
+    if (error instanceof DuplicateSkuError) return apiError("DUPLICATE_SKU", error.message, 409);
     if (error instanceof Error && error.message === "NOT_FOUND") return apiError("INVENTORY_ITEM_NOT_FOUND", "库存商品不存在或已停用", 404);
     if (typeof error === "object" && error && "code" in error && error.code === "P2002") return apiError("DUPLICATE_SKU", "该 SKU 已存在，请选择已有零件", 409);
     throw error;

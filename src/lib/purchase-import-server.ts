@@ -5,12 +5,11 @@ import { IMPORT_IMAGE_LIMIT } from "./purchase-import";
 
 export async function purchaseImportOwners(account: CurrentAccount) {
   if (account.role !== "ADMIN") return account.dataOwnerId ? [{ id: account.dataOwnerId, name: account.name }] : [];
-  const [users, items] = await Promise.all([
-    prisma.appUser.findMany({ where: { data_owner_id: { not: null } }, select: { data_owner_id: true, name: true } }),
-    prisma.inventoryItem.findMany({ distinct: ["clerk_user_id"], select: { clerk_user_id: true } }),
-  ]);
-  const owners = new Map<string, string>([[ADMIN_SCOPE_ID, "管理员库存"]]);
-  for (const item of items) owners.set(item.clerk_user_id, item.clerk_user_id);
+  const users = await prisma.appUser.findMany({
+    where: { is_active: true, data_owner_id: { not: null } },
+    select: { data_owner_id: true, name: true },
+  });
+  const owners = new Map<string, string>([[ADMIN_SCOPE_ID, "管理员"]]);
   for (const user of users) if (user.data_owner_id) owners.set(user.data_owner_id, user.name);
   return [...owners].map(([id, name]) => ({ id, name }));
 }

@@ -13,10 +13,13 @@ test("a concurrent catalog rename aborts enrichment before creating a purchase",
       create: async () => assert.fail("No purchase may be saved on a concurrent-name conflict"),
     },
     inventoryItem: {
-      findFirst: async () => item,
+      findUnique: async (args: unknown) => {
+        assert.deepEqual(args, { where: { id: item.id, is_active: true } });
+        return item;
+      },
       updateMany: async (args: unknown) => {
         assert.deepEqual(args, {
-          where: { id: item.id, clerk_user_id: "owner", is_active: true, name: "Sensor" },
+          where: { id: item.id, is_active: true, name: "Sensor" },
           data: { name: "Sensor / 传感器" },
         });
         return { count: 0 };

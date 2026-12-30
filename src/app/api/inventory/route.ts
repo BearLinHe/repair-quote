@@ -1,7 +1,8 @@
 import { NextRequest } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
-import { isWriteForbiddenScope, ownerWhere, requireAuth, requireWriteAuth, unauthorizedResponse, writeForbiddenResponse } from "@/lib/auth";
+import { isWriteForbiddenScope, requireAuth, requireWriteAuth, unauthorizedResponse, writeForbiddenResponse } from "@/lib/auth";
+import { checkNewSkus, DuplicateSkuError } from "@/lib/inventory";
 import { apiError } from "@/lib/api-error";
 import { auditData, getAuditActor } from "@/lib/audit";
 import { inventoryImageSchema } from "@/lib/inventory-image";
@@ -22,7 +23,6 @@ export async function GET(req: NextRequest) {
   const query = new URL(req.url).searchParams.get("query")?.trim();
   const items = await prisma.inventoryItem.findMany({
     where: {
-      ...ownerWhere(userId),
       ...(query
         ? {
             OR: [
@@ -33,7 +33,7 @@ export async function GET(req: NextRequest) {
           }
         : {}),
     },
-    orderBy: [{ is_active: "desc" }, { name: "asc" }],
+    orderBy: [{ is_active: "desc" }, { name: "asc" }, { sku: "asc" }],
   });
   return Response.json({
     items: items.map((item) => ({
@@ -54,12 +54,14 @@ export async function POST(req: NextRequest) {
   const actor = await getAuditActor(userId);
   try {
     const item = await prisma.$transaction(async (tx) => {
+      await checkNewSkus(tx, [parsed.data.sku]);
       const created = await tx.inventoryItem.create({ data: { clerk_user_id: userId, ...parsed.data, category: parsed.data.category || null } });
       await tx.auditLog.create({ data: auditData(actor, { action: "INVENTORY_ITEM_CREATED", entityType: "INVENTORY_ITEM", entityId: created.id, entityLabel: created.name, details: { sku: created.sku } }) });
       return created;
     });
     return Response.json(item, { status: 201 });
   } catch (error) {
+    if (error instanceof DuplicateSkuError) return apiError("DUPLICATE_SKU", error.message, 409);
     if (typeof error === "object" && error && "code" in error && error.code === "P2002") {
       return apiError("DUPLICATE_SKU", "该 SKU 已存在", 409);
     }

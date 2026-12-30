@@ -5,15 +5,16 @@ import { PrismaClient } from "@prisma/client";
 import { saveReviewedPurchase } from "../src/lib/purchase-import-save";
 import type { ReviewedInvoice } from "../src/lib/purchase-import";
 
-test("AI purchase review is atomic, idempotent, account-scoped and never directly changes stock", { skip: process.env.PURCHASE_IMPORT_DB_TEST !== "1" }, async () => {
+test("AI review shares the catalog but keeps documents private and never directly changes stock", { skip: process.env.PURCHASE_IMPORT_DB_TEST !== "1" }, async () => {
   const db = new PrismaClient();
   const owner = `test-ai-purchase-${randomUUID()}`;
   const rollback = new Error("ROLLBACK_AI_PURCHASE_TEST");
   const actor = { userId: owner, name: "Test reviewer", email: null };
+  const newSku = `Sensor-${randomUUID()}`;
   const review: ReviewedInvoice = {
     supplier: "Test Supplier", invoice_number: "test-invoice", invoice_date: "2026-09-24", currency: "USD", subtotal: "30.00", tax: "3.00", shipping: "2.00", surcharge: "0.00", total: "35.00", notes: "", confirmed: true,
     lines: [
-      { item_number: "DDE A1", description: "Sensor", description_zh: "传感器", qty: 2, unit_price: "10.00", line_amount: "20.00", kind: "PART", inventory_item_id: null, new_sku: "DDE A1", unit: "个" },
+      { item_number: "DDE A1", description: "Sensor", description_zh: "传感器", qty: 2, unit_price: "10.00", line_amount: "20.00", kind: "PART", inventory_item_id: null, new_sku: newSku, unit: "个" },
       { item_number: "DDE A1-CORE", description: "Core", qty: 2, unit_price: "5.00", line_amount: "10.00", kind: "CORE", inventory_item_id: null, new_sku: "", unit: "个" },
     ],
   };
@@ -21,8 +22,10 @@ test("AI purchase review is atomic, idempotent, account-scoped and never directl
     await assert.rejects(db.$transaction(async (tx) => {
       const source = await tx.purchaseImport.create({ data: { clerk_user_id: owner, file_hash: "first-file", file_name: "test.jpg", image_data_url: "test-only", model: "test", created_by: owner, status: "READY", extracted: {} } });
       await assert.rejects(saveReviewedPurchase(tx, source.id, `${owner}-other`, actor, review), /不存在/);
-      const foreignItem = await tx.inventoryItem.create({ data: { clerk_user_id: `${owner}-other`, sku: "DDE A1", name: "Foreign", unit: "个" } });
-      await assert.rejects(saveReviewedPurchase(tx, source.id, owner, actor, { ...review, lines: [{ ...review.lines[0], inventory_item_id: foreignItem.id }, review.lines[1]] }), /不属于当前账号/);
+      const sharedItem = await tx.inventoryItem.create({ data: { clerk_user_id: `${owner}-other`, sku: randomUUID(), name: "Existing catalog name", unit: "个" } });
+      await assert.rejects(saveReviewedPurchase(tx, source.id, owner, actor, {
+        ...review, lines: [{ ...review.lines[0], new_sku: sharedItem.sku.toUpperCase() }, review.lines[1]],
+      }), /已存在/);
       const order = await saveReviewedPurchase(tx, source.id, owner, actor, review);
       assert.equal(order.status, "DRAFT");
       assert.equal(order.subtotal_cents, 2000);
@@ -30,7 +33,7 @@ test("AI purchase review is atomic, idempotent, account-scoped and never directl
       assert.equal(order.total_cents, 3500);
       const items = await tx.inventoryItem.findMany({ where: { clerk_user_id: owner } });
       assert.equal(items.length, 1); // no CORE stock item
-      assert.equal(items[0].sku, "DDE A1");
+      assert.equal(items[0].sku, newSku);
       assert.equal(items[0].name, "Sensor / 传感器");
       assert.equal(items[0].on_hand_qty, 0);
       assert.equal(items[0].avg_cost_cents, 0);
@@ -49,10 +52,11 @@ test("AI purchase review is atomic, idempotent, account-scoped and never directl
       const second = await tx.purchaseImport.create({ data: { clerk_user_id: owner, file_hash: "second-file", file_name: "test2.jpg", image_data_url: "test-only", model: "test", created_by: owner, status: "READY" } });
       await assert.rejects(saveReviewedPurchase(tx, second.id, owner, actor, { ...review, supplier: "test supplier", invoice_number: " TEST-INVOICE " }), /已经建单/);
       assert.equal(await tx.auditLog.count({ where: { actor_user_id: owner } }), 2);
-      const existing = await tx.inventoryItem.create({ data: { clerk_user_id: owner, sku: "A2", name: "Existing catalog name", unit: "个" } });
-      const reuse = { ...review, invoice_number: "second-invoice", lines: [{ ...review.lines[0], inventory_item_id: existing.id }, review.lines[1]] };
+      const reuse = { ...review, invoice_number: "second-invoice", lines: [{ ...review.lines[0], inventory_item_id: sharedItem.id }, review.lines[1]] };
       const reusedOrder = await saveReviewedPurchase(tx, second.id, owner, actor, reuse);
-      assert.equal((await tx.inventoryItem.findUniqueOrThrow({ where: { id: existing.id } })).name, "Existing catalog name");
+      assert.equal(reusedOrder.clerk_user_id, owner);
+      assert.equal((await tx.inventoryItem.findUniqueOrThrow({ where: { id: sharedItem.id } })).name, "Existing catalog name");
+      assert.equal((await tx.purchaseOrderLine.findFirstOrThrow({ where: { purchase_order_id: reusedOrder.id } })).inventory_item_id, sharedItem.id);
       assert.equal((await tx.purchaseOrderLine.findFirstOrThrow({ where: { purchase_order_id: reusedOrder.id } })).name_snapshot, "Sensor / 传感器");
 
       const untranslated = await tx.inventoryItem.create({ data: {

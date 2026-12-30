@@ -17,11 +17,12 @@ type Props = {
   items: InventoryPartOption[];
   value: string;
   onChange: (id: string) => void;
+  onOpen?: () => void;
   disabled?: boolean;
   loading?: boolean;
 };
 
-export function InventoryPartCombobox({ id, items, value, onChange, disabled, loading }: Props) {
+export function InventoryPartCombobox({ id, items, value, onChange, onOpen, disabled, loading }: Props) {
   const listId = useId();
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -36,7 +37,7 @@ export function InventoryPartCombobox({ id, items, value, onChange, disabled, lo
   const active = matches.find((item) => item.id === activeId && item.available_qty > 0);
   const menuReady = visible && position !== null;
 
-  const show = () => { setQuery(""); setActiveId(""); setOpen(true); };
+  const show = () => { onOpen?.(); setQuery(""); setActiveId(""); setOpen(true); };
   const close = (restoreFocus = false) => {
     setOpen(false);
     if (restoreFocus) triggerRef.current?.focus({ preventScroll: true });

@@ -1,12 +1,13 @@
 import { NextRequest } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
-import { canAccessOwner, isWriteForbiddenScope, requireWriteAuth, unauthorizedResponse, writeForbiddenResponse } from "@/lib/auth";
+import { isWriteForbiddenScope, requireWriteAuth, unauthorizedResponse, writeForbiddenResponse } from "@/lib/auth";
 import { apiError } from "@/lib/api-error";
 import { auditData, getAuditActor } from "@/lib/audit";
 
 const schema = z.object({
   counted_qty: z.number().int().min(0),
+  expected_on_hand_qty: z.number().int().min(0).optional(),
   reason: z.string().trim().min(1).max(500),
   unit_cost_cents: z.number().int().min(0).optional(),
 });
@@ -23,7 +24,10 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const item = await prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM "InventoryItem" WHERE id = ${id} FOR UPDATE`;
       const current = await tx.inventoryItem.findUnique({ where: { id } });
-      if (!current || !canAccessOwner(userId, current.clerk_user_id)) throw new Error("NOT_FOUND");
+      if (!current) throw new Error("NOT_FOUND");
+      if (parsed.data.expected_on_hand_qty !== undefined && current.on_hand_qty !== parsed.data.expected_on_hand_qty) {
+        throw new Error("STALE_COUNT");
+      }
       if (parsed.data.counted_qty < current.reserved_qty) throw new Error("BELOW_RESERVED");
       const difference = parsed.data.counted_qty - current.on_hand_qty;
       const nextAverageCost =
@@ -40,7 +44,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       if (difference !== 0) {
         await tx.stockMovement.create({
           data: {
-            clerk_user_id: current.clerk_user_id,
+            clerk_user_id: userId,
             inventory_item_id: id,
             type: "COUNT_ADJUSTMENT",
             qty_change: difference,
@@ -56,6 +60,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     });
     return Response.json(item);
   } catch (error) {
+    if (error instanceof Error && error.message === "STALE_COUNT") return apiError("STALE_COUNT", "盘点期间库存已变动，请刷新后重新核对", 409);
     if (error instanceof Error && error.message === "NOT_FOUND") return apiError("INVENTORY_ITEM_NOT_FOUND", "库存商品不存在", 404);
     if (error instanceof Error && error.message === "BELOW_RESERVED") return apiError("BELOW_RESERVED", "盘点数量不能低于已预留数量", 409);
     throw error;

@@ -15,14 +15,14 @@ export async function POST(_req: Request, { params }: { params: Promise<{ id: st
       await tx.$queryRaw`SELECT id FROM "PurchaseOrder" WHERE id = ${id} FOR UPDATE`;
       const order = await tx.purchaseOrder.findFirst({
         where: { id },
-        include: { lines: true },
+        include: { lines: { orderBy: { inventory_item_id: "asc" } } },
       });
       if (!order || !canAccessOwner(userId, order.clerk_user_id)) throw new Error("NOT_FOUND");
       if (order.status !== "DRAFT") throw new Error("NOT_DRAFT");
 
       for (const line of order.lines) {
         await tx.$queryRaw`SELECT id FROM "InventoryItem" WHERE id = ${line.inventory_item_id} FOR UPDATE`;
-        const item = await tx.inventoryItem.findFirst({ where: { id: line.inventory_item_id, clerk_user_id: order.clerk_user_id } });
+        const item = await tx.inventoryItem.findUnique({ where: { id: line.inventory_item_id, is_active: true } });
         if (!item) throw new Error("ITEM_NOT_FOUND");
         const nextAverage = weightedAverageCost(item.on_hand_qty, item.avg_cost_cents, line.qty, line.unit_cost_cents);
         await tx.inventoryItem.update({
@@ -55,7 +55,7 @@ export async function POST(_req: Request, { params }: { params: Promise<{ id: st
   } catch (error) {
     if (error instanceof Error && error.message === "NOT_FOUND") return apiError("PURCHASE_NOT_FOUND", "采购单不存在", 404);
     if (error instanceof Error && error.message === "NOT_DRAFT") return apiError("PURCHASE_NOT_DRAFT", "只有草稿采购单可以确认入库", 409);
-    if (error instanceof Error && error.message === "ITEM_NOT_FOUND") return apiError("INVENTORY_ITEM_NOT_FOUND", "采购商品不存在", 409);
+    if (error instanceof Error && error.message === "ITEM_NOT_FOUND") return apiError("INVENTORY_ITEM_NOT_FOUND", "采购商品不存在或已停用", 409);
     throw error;
   }
 }

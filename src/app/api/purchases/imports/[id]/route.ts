@@ -4,6 +4,7 @@ import { apiError } from "@/lib/api-error";
 import { boundedJson } from "@/lib/purchase-import-server";
 import { storedExtractedInvoiceSchema, importKey, reviewedInvoiceSchema, suggestInventoryItem } from "@/lib/purchase-import";
 import { PurchaseImportError, saveReviewedPurchase } from "@/lib/purchase-import-save";
+import { DuplicateSkuError } from "@/lib/inventory";
 
 export const runtime = "nodejs";
 
@@ -13,7 +14,7 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
   const { id } = await context.params;
   const source = await prisma.purchaseImport.findFirst({ where: { id, ...(account.role === "ADMIN" ? {} : { clerk_user_id: account.dataOwnerId ?? "" }) } });
   if (!source) return apiError("NOT_FOUND", "识别记录不存在", 404);
-  const items = await prisma.inventoryItem.findMany({ where: { clerk_user_id: source.clerk_user_id, is_active: true }, select: { id: true, name: true, sku: true, unit: true }, orderBy: { name: "asc" } });
+  const items = await prisma.inventoryItem.findMany({ where: { is_active: true }, select: { id: true, name: true, sku: true, unit: true }, orderBy: { name: "asc" } });
   const extracted = storedExtractedInvoiceSchema.safeParse(source.extracted);
   const supplierKey = importKey(extracted.success ? extracted.data.supplier ?? "" : "");
   const mappings = await prisma.supplierPartMapping.findMany({ where: { clerk_user_id: source.clerk_user_id, supplier_key: supplierKey } });
@@ -34,6 +35,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     const order = await prisma.$transaction((tx) => saveReviewedPurchase(tx, id, source.clerk_user_id, { userId: account.id, name: account.name, email: account.email }, parsed.data), { timeout: 30000 });
     return Response.json({ order });
   } catch (error) {
+    if (error instanceof DuplicateSkuError) return apiError("DUPLICATE_SKU", error.message, 409);
     if (error instanceof PurchaseImportError) return apiError("IMPORT_REVIEW_FAILED", error.message, 409);
     if (typeof error === "object" && error && "code" in error && error.code === "P2002") return apiError("DUPLICATE_IMPORT", "单据或 SKU 已存在，请刷新采购记录后检查，不要重复创建", 409);
     throw error;

@@ -2,6 +2,7 @@ import type { Prisma } from "@prisma/client";
 import { auditData, type AuditActor } from "./audit";
 import { existingPurchaseItemName, importKey, moneyCents, purchaseItemName, reviewedInvoiceSchema, validateReviewedInvoice, type ReviewedInvoice } from "./purchase-import";
 import { generatePurchaseNumber } from "./purchase-number";
+import { checkNewSkus } from "./inventory";
 
 export class PurchaseImportError extends Error {}
 
@@ -24,16 +25,19 @@ export async function saveReviewedPurchase(tx: Prisma.TransactionClient, id: str
   if (duplicate) throw new PurchaseImportError(`这张供应商单据已经建单：${duplicate.purchase_number}。请查看采购记录，不要重复入库。`);
   const stockLines: Array<{ inventory_item_id: string; name_snapshot: string; qty: number; unit_cost_cents: number; line_total_cents: number }> = [];
   const confirmedMappings = new Map<string, string>();
-  for (const line of input.lines.filter((item) => item.kind === "PART" && item.qty > 0)) {
+  const parts = input.lines.filter((item) => item.kind === "PART" && item.qty > 0);
+  await checkNewSkus(tx, parts.filter((line) => !line.inventory_item_id).map((line) => line.new_sku));
+  const createdItems = new Map<string, { id: string }>();
+  for (const line of parts) {
     const name = purchaseItemName(line.description, line.description_zh);
     let item;
     if (line.inventory_item_id) {
-      item = await tx.inventoryItem.findFirst({ where: { id: line.inventory_item_id, clerk_user_id: owner, is_active: true } });
-      if (!item) throw new PurchaseImportError("选择的库存零件已停用或不属于当前账号，请重新选择");
+      item = await tx.inventoryItem.findUnique({ where: { id: line.inventory_item_id, is_active: true } });
+      if (!item) throw new PurchaseImportError("选择的库存零件不存在或已停用，请重新选择");
       const enriched = existingPurchaseItemName(item.name, line.description, line.description_zh);
       if (enriched.reason === "append") {
         const updated = await tx.inventoryItem.updateMany({
-          where: { id: item.id, clerk_user_id: owner, is_active: true, name: item.name },
+          where: { id: item.id, is_active: true, name: item.name },
           data: { name: enriched.name },
         });
         if (updated.count !== 1) throw new PurchaseImportError("库存名称已变更，请刷新后重新核对");
@@ -44,14 +48,12 @@ export async function saveReviewedPurchase(tx: Prisma.TransactionClient, id: str
         item = { ...item, name: enriched.name };
       }
     } else {
-      item = await tx.inventoryItem.findFirst({ where: { clerk_user_id: owner, sku: { equals: line.new_sku, mode: "insensitive" } } });
-      if (item) {
-        // Repeated new-SKU lines in this same document can reuse the newly created item only.
-        if (!stockLines.some((saved) => saved.inventory_item_id === item!.id) || item.name !== name || item.unit !== line.unit || !item.is_active) {
-          throw new PurchaseImportError(`SKU ${line.new_sku} 已存在，请选择已有零件`);
-        }
-      } else {
+      // validateReviewedInvoice already checked that repeated lines agree on name and unit.
+      const skuKey = importKey(line.new_sku);
+      item = createdItems.get(skuKey);
+      if (!item) {
         item = await tx.inventoryItem.create({ data: { clerk_user_id: owner, sku: line.new_sku, name, unit: line.unit } });
+        createdItems.set(skuKey, item);
         await tx.auditLog.create({ data: auditData(actor, { action: "INVENTORY_ITEM_CREATED", entityType: "INVENTORY_ITEM", entityId: item.id, entityLabel: item.name, details: { sku: item.sku, purchase_import_id: id } }) });
       }
     }
